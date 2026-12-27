@@ -25,7 +25,7 @@ button.go{background:var(--a);color:#111;border:0}
 </style></head><body>
 <div class="p" id="hud"><span>Speed kt<b id="s"></b></span><span>Height ft<b id="a"></b></span><span>V/S fpm<b id="v"></b></span><span>Power %<b id="th"></b></span><span>Wind kt<b id="w"></b></span></div>
 <div id="msg"></div>
-<div id="top"><button id="view">View</button><button id="re">Restart</button></div>
+<div id="top"><button id="view">View</button><button id="re">Restart</button><button id="snd">Sound on</button></div>
 <div class="pad" id="stick" aria-label="Control stick: drag down to pull up"><i id="knob"></i></div>
 <div class="pad" id="r"><label for="thr">Throttle</label><input id="thr" type="range" min="0" max="100"><button data-k=" ">Brake</button></div>
 <div class="p" id="card"></div>
@@ -33,7 +33,19 @@ button.go{background:var(--a);color:#111;border:0}
 <script>
 const $=i=>document.getElementById(i),R=Math.PI/180,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 // name, horizon, visibility, wind kt, sky top, gust, glide angle
-const skies=[['Calm morning',0x8fc3ee,9000,0,0x2a69b8,0,3],['Crosswind',0xaab9c6,7000,12,0x6b7f96,1,3],['Evening haze',0xd9a982,2600,4,0x56649a,0,3],['Engine out',0x9ccbe8,9000,3,0x2a69b8,0,6.5],['Night storm',0x243042,3200,16,0x070b14,3,3]];
+const skies=[['Amritsar: calm morning',0x8fc3ee,9000,0,0x2a69b8,0,3],['Chandigarh: light breeze',0x9ccbe8,9000,6,0x2a69b8,0,3],['Jaipur: evening haze',0xd9a982,2600,4,0x56649a,0,3],['Mumbai: monsoon crosswind',0x8d9aa5,4500,13,0x56646f,1.5,3],['Delhi: winter fog',0xc4c8ca,1700,3,0x9aa5ae,0,3],['Goa: night storm',0x243042,3200,15,0x070b14,3,3],['Bengaluru: engine out',0x9ccbe8,9000,5,0x2a69b8,0,6.5]];
+// a new challenge at 7:00 India time (01:30 UTC)
+const DAY0=Date.UTC(2026,11,27,1,30),today=()=>Math.max(0,Math.floor((Date.now()-DAY0)/864e5));
+let day=today(),muted=false,au;
+function audio(){if(au)return au.a.resume();const A=window.AudioContext||window.webkitAudioContext;if(!A)return;const a=new A(),buf=a.createBuffer(1,a.sampleRate*2,a.sampleRate),d=buf.getChannelData(0);let l=0;for(let i=0;i<d.length;i++){l=(l+.04*(Math.random()*2-1))/1.02;d[i]=l*4}
+ const out=a.createGain();out.connect(a.destination);out.gain.value=0;
+ const chain=(src,type,f,v)=>{const q=a.createBiquadFilter(),g=a.createGain();q.type=type;q.frequency.value=f;g.gain.value=v;src.connect(q);q.connect(g);g.connect(out);src.start();return{src,q,g}};
+ const noise=()=>{const n=a.createBufferSource();n.buffer=buf;n.loop=true;return n},osc=t=>{const o=a.createOscillator();o.type=t;return o};
+ au={a,out,buf,chain,roar:chain(noise(),'lowpass',500,.5),wind:chain(noise(),'bandpass',1200,.2),fan:chain(osc('sawtooth'),'lowpass',700,.05),whine:chain(osc('sine'),'lowpass',6000,.02)}}
+function sound(){if(!au)return;const t=au.a.currentTime,set=(p,v)=>p.setTargetAtTime(v,t,.15),w=P.pow,v=P.v/72;
+ set(au.out.gain,run&&!muted?.8:0);set(au.roar.q.frequency,250+w*900);set(au.roar.g.gain,.25+w*.8+(P.ground?v*.6:0));set(au.wind.g.gain,.25*v*v);
+ set(au.fan.src.frequency,70+w*130);set(au.whine.src.frequency,900+w*2200);set(au.whine.g.gain,.008+w*.025)}
+function screech(){if(!au)return;const n=au.a.createBufferSource();n.buffer=au.buf;const c=au.chain(n,'bandpass',900,2);c.g.gain.setTargetAtTime(0,au.a.currentTime+.1,.12);n.stop(au.a.currentTime+.7)}
 const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(65,1,1,20000),gl=new THREE.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
 document.body.prepend(gl.domElement);cam.rotation.order='YXZ';
 function size(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?80:60;cam.updateProjectionMatrix()}onresize=size;size();
@@ -77,22 +89,23 @@ part(B(.35,6,3.5),0xd9482b,0,3.8,15.5).rotation.x=.45;part(B(.3,2,.3),0x333333,0
 let chase=true;plane.children.forEach(o=>o.castShadow=true);
 let P,keys={},run=false,easy=true,sky=0,last=0,call;
 const say=t=>{try{speechSynthesis.speak(new SpeechSynthesisUtterance(t))}catch(e){}};
-function start(){const[,c,far,wind,top,,gs]=skies[sky];scene.fog=new THREE.Fog(c,500,far*1.3);sky3.uniforms.low.value.set(c);sky3.uniforms.high.value.set(top);sun.color.set(sky==2?0xffb36b:0xfff1d6);sun.intensity=sky==4?.35:1.1;
+function start(){day=today();sky=day%7;audio();const[,c,far,wind,top,,gs]=skies[sky];scene.fog=new THREE.Fog(c,500,far*1.3);sky3.uniforms.low.value.set(c);sky3.uniforms.high.value.set(top);sun.color.set(top==0x56649a?0xffb36b:0xfff1d6);sun.intensity=top==0x070b14?.35:1.1;
  P={x:0,d:-2200,h:2520*Math.tan(gs*R),v:72,th:(5-gs)*R,g:-gs*R,psi:0,phi:0,pow:gs>3?0:.3,ground:false,t:0};keys={};call=[500,400,300,200,100,50,40,30,20,10];$('card').style.display='none';$('w').textContent=wind;run=true}
 let name='',pid='';
 try{pid=localStorage.pid||'';name=localStorage.pname||''}catch(e){}
 if(!pid){pid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');try{localStorage.pid=pid}catch(e){}}
 function card(html){run=false;$('msg').textContent='';$('card').style.display='';$('card').innerHTML=html}
-function menu(){card(`<h2>Glidepath</h2><p>Keep 2 white and 2 red lights. Pull up gently at 30 ft, touch softly, then brake. Easy scores count 80%.</p><input id="nm" maxlength="16" placeholder="Your name (shown on leaderboard)" aria-label="Your name"><button id="m">Mode: ${easy?'Easy':'Realistic'}</button>`+skies.map((c,i)=>`<button class="${i==sky?'go':''}" data-c="${i}">${i+1}. ${c[0]}</button>`).join('')+`<button id="go">Start approach</button><button id="lb">Top 100</button>`);
+function menu(){day=today();sky=day%7;const left=DAY0+(today()+1)*864e5-Date.now();
+ card(`<h2>Glidepath</h2><p>Today, day ${day+1}: <b>${skies[sky][0]}</b></p><p>Keep 2 white and 2 red lights. Pull up gently at 30 ft, then brake. Next challenge at 7 am (in ${Math.floor(left/36e5)} h ${Math.floor(left/6e4)%60} min).</p><input id="nm" maxlength="16" placeholder="Your name" aria-label="Your name"><button id="m">Mode: ${easy?'Easy (scores count 80%)':'Realistic'}</button><button class="go" id="go">Fly today’s challenge</button><button id="lb">Today’s Top 100</button>`);
  $('nm').value=name;$('nm').oninput=e=>name=e.target.value;$('nm').onkeydown=$('nm').onkeyup=e=>e.stopPropagation();
- $('m').onclick=()=>{easy=!easy;menu()};document.querySelectorAll('[data-c]').forEach(e=>e.onclick=()=>{sky=+e.dataset.c;menu()});$('go').onclick=start;$('lb').onclick=board}
-function end(title,text){card(`<h2>${title}</h2><p>${text}</p><p id="sv"></p><button class="go" id="go">Fly again</button><button id="lb">Top 100</button><button id="mn">Challenges</button>`);$('go').onclick=start;$('lb').onclick=board;$('mn').onclick=menu}
+ $('m').onclick=()=>{easy=!easy;menu()};$('go').onclick=start;$('lb').onclick=board}
+function end(title,text){card(`<h2>${title}</h2><p>${text}</p><p id="sv"></p><button class="go" id="go">Fly again</button><button id="lb">Top 100</button><button id="mn">Menu</button>`);$('go').onclick=start;$('lb').onclick=board;$('mn').onclick=menu}
 async function submit(score){const note=t=>{const e=$('sv');if(e)e.textContent=t};
  try{localStorage.pname=name}catch(e){}
- try{const r=await fetch('/api/scores',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pid,name,challenge:sky,score})});if(!r.ok)throw 0;const j=await r.json();note('Your best here: '+j.best)}catch(e){note('Score could not be saved. Check your connection.')}}
+ try{const r=await fetch('/api/scores',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pid,name,challenge:1000+day,score})});if(r.status==409)return note('A new challenge started at 7 am. Fly the new one.');if(!r.ok)throw 0;const j=await r.json();note('Your best here: '+j.best)}catch(e){note('Score could not be saved. Check your connection.')}}
 async function board(){card(`<h2>Top 100: ${skies[sky][0]}</h2><ol id="list" style="padding-left:32px"></ol><p id="st">Loading…</p><button id="mn">Back</button>`);$('mn').onclick=menu;
  const list=$('list'),st=$('st');
- try{const r=await fetch('/api/scores?challenge='+sky);if(!r.ok)throw 0;const rows=await r.json();
+ try{const r=await fetch('/api/scores?challenge='+(1000+day));if(!r.ok)throw 0;const rows=await r.json();
   for(const v of rows){const li=document.createElement('li');li.textContent=`${v.name}: ${v.score}`;list.append(li)}
   st.textContent=rows.length?'':'No records yet. Be the first.'}catch(e){st.textContent='Could not load the records. Try again.'}}
 function step(dt){const k=n=>keys[n]?1:0,pitch=k('ArrowDown')-k('ArrowUp'),turn=k('ArrowRight')-k('ArrowLeft');P.t+=dt;
@@ -118,7 +131,7 @@ function step(dt){const k=n=>keys[n]?1:0,pitch=k('ArrowDown')-k('ArrowUp'),turn=
   if(P.h<=0){P.h=0;const f=Math.round(-vs*197),off=Math.abs(P.x);
    if(P.d<-20||P.d>2000||off>21)return end('Missed the runway','Aim for the two wide white blocks and stay on the centreline.');
    if(f>800||Math.abs(P.phi)>9*R||P.th<-1*R)return end('Hard crash',`You hit at ${f} fpm. Pull up gently near 30 ft, with wings level.`);
-   P.ground=true;P.fpm=f;P.off=off;P.at=P.d;$('msg').textContent=f<200?'Butter! Now brake':'Touchdown. Brake';}}
+   P.ground=true;screech();P.fpm=f;P.off=off;P.at=P.d;$('msg').textContent=f<200?'Butter! Now brake':'Touchdown. Brake';}}
  if(P.ground){if(Math.abs(P.x)>24||P.d>2500)return end('Runway excursion','Brake earlier and steer along the centreline.');
   if(P.v<8){const a=Math.round(clamp(500-(P.fpm-120),0,500)),b=Math.round(clamp(300-P.off*25,0,300)),c=Math.round(clamp(200-Math.abs(P.at-320)*.4,0,200));
    const n=Math.round((a+b+c)*(easy?.8:1));end(`Score ${n} / 1000`,`Softness ${a}/500 (${P.fpm} fpm)<br>Centreline ${b}/300 (${P.off.toFixed(1)} m off)<br>Touchdown point ${c}/200`);submit(n)}}}
@@ -127,11 +140,12 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;if(run)ste
  if(chase){cam.position.set(P.x-48*Math.sin(P.psi),P.h+17,-P.d+48*Math.cos(P.psi));cam.rotation.set(-.15,-P.psi,0)}else{cam.position.set(P.x,P.h+6,-P.d);cam.rotation.set(P.th-2*R,-P.psi,-P.phi)}
  const ang=Math.atan2(P.h,Math.max(1,320-P.d))/R;papi.forEach((o,i)=>o.material.color.set(ang>skies[sky][6]+[-.5,-.2,.2,.5][i]?0xffffff:0xff2222));
  $('s').textContent=Math.round(P.v*1.944);$('a').textContent=Math.round(P.h*3.281);$('v').textContent=P.ground?0:Math.round(P.v*Math.sin(P.g)*197);$('th').textContent=Math.round(P.pow*100);$('thr').value=P.pow*100;
- dome.position.copy(cam.position);sun.target.position.copy(plane.position);sun.position.copy(plane.position).add({x:120,y:200,z:80});gl.render(scene,cam);requestAnimationFrame(loop)}
+ dome.position.copy(cam.position);sun.target.position.copy(plane.position);sun.position.copy(plane.position).add({x:120,y:200,z:80});sound();gl.render(scene,cam);requestAnimationFrame(loop)}
 const norm=k=>k.length>1?k:k.toLowerCase();
 onkeydown=e=>{if(e.key.startsWith('Arrow')||e.key==' ')e.preventDefault();keys[norm(e.key)]=1};onkeyup=e=>keys[norm(e.key)]=0;
 document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=()=>keys[b.dataset.k]=1;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[b.dataset.k]=0});
 $('view').onclick=e=>{chase=!chase;e.target.blur()};addEventListener('keydown',e=>{if(e.key.toLowerCase()=='v'&&!e.repeat)chase=!chase});
+$('snd').onclick=e=>{muted=!muted;e.target.textContent=muted?'Sound off':'Sound on';e.target.blur()};
 $('re').onclick=e=>{start();e.target.blur()};
 $('thr').oninput=e=>{P.pow=e.target.value/100;P.man=true};$('thr').onchange=e=>e.target.blur();
 const stick=$('stick');
