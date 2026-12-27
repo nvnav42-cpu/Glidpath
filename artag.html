@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>AR Tag</title>
+<style>
+*{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+html,body{height:100%;overflow:hidden;background:#061133;color:#fff;font:700 18px system-ui}
+video{position:fixed;width:100%;height:100%;object-fit:cover}
+#x{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:54px;height:54px;border:3px solid #fff;border-radius:50%}
+#x::after{content:"";position:absolute;inset:21px;background:#fff;border-radius:50%}
+#x.on{border-color:#ff2d55}
+#red{position:fixed;inset:0;box-shadow:inset 0 0 90px 40px #ff0033;opacity:0;transition:opacity .25s;pointer-events:none}
+#hud{position:fixed;top:12px;left:16px;right:16px;display:flex;justify-content:space-between;text-shadow:0 1px 4px #000}
+button{font:inherit;color:#fff;background:#1746d1;border:0;border-radius:12px;padding:14px}
+#fire,#rel{position:fixed;bottom:24px;width:88px;height:88px;border-radius:50%;background:#e0245ecc}
+#fire{right:24px}#rel{left:24px;background:#1746d1cc}
+#menu{position:fixed;inset:0;background:#061133f2;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;padding:16px;text-align:center;overflow:auto}
+#menu h1{font-size:40px;font-style:italic}
+input{font:inherit;padding:10px;border-radius:10px;border:0;text-align:center;user-select:text;-webkit-user-select:text}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video><div id="red"></div><div id="x"></div>
+<div id="hud"><span id="me"></span><span id="ammo"></span><span id="foe"></span></div>
+<button id="rel">Reload</button><button id="fire">FIRE</button>
+<div id="menu"><h1 id="t">AR Tag</h1><p id="st">Aim your camera at your friend and fire.</p>
+<button id="solo">Practice</button><button id="host">Create match</button>
+<input id="code" maxlength="4" inputmode="numeric" placeholder="4-digit code"><button id="join">Join match</button></div>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),v=$('v'),say=t=>$('st').textContent=t;
+let model,ac,link,playing=false,hp,foe,ammo,target=false,cool=0;
+function beep(f,d,type='sawtooth'){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(50,t+d);g.gain.setValueAtTime(.2,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(ac.destination);o.start();o.stop(t+d)}
+async function ready(){ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+ if(!v.srcObject){say('Allow the camera…');v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:640},audio:false});await v.play()}
+ if(!model){say('Loading player detection…');model=await cocoSsd.load({base:'lite_mobilenet_v2'});scan()}}
+async function scan(){if(playing&&v.videoWidth){const found=await model.detect(v),cx=v.videoWidth/2,cy=v.videoHeight/2;
+ target=found.some(({class:c,score,bbox:[x,y,w,h]})=>c=='person'&&score>.5&&cx>x+w*.15&&cx<x+w*.85&&cy>y&&cy<y+h);$('x').className=target?'on':''}
+ setTimeout(scan,120)}
+const hud=()=>{$('me').textContent='You '+'█'.repeat(hp/10);$('foe').textContent='Rival '+'█'.repeat(foe/10);$('ammo').textContent='Ammo '+ammo};
+function start(){hp=foe=100;ammo=10;playing=true;hud();$('menu').style.display='none'}
+function over(win){playing=false;$('menu').style.display='';$('t').textContent=win?'VICTORY':'DEFEAT';say(link?'Both players: tap Rematch.':'Nice practice.');$('solo').textContent=link?'Rematch':'Practice';beep(win?900:200,1,'square')}
+let mine=false,theirs=false;
+function rematch(){if(mine&&theirs){mine=theirs=false;start()}}
+$('fire').onclick=()=>{if(!playing||Date.now()<cool)return;cool=Date.now()+400;if(!ammo)return beep(120,.08,'square');ammo--;beep(1200,.15);
+ if(target){foe-=10;beep(500,.2,'square');navigator.vibrate&&navigator.vibrate(40);link&&link.send('hit');if(foe<=0){hud();return over(true)}}hud()};
+$('rel').onclick=()=>{if(!playing)return;say('');ammo=0;hud();setTimeout(()=>{ammo=10;hud();beep(300,.2,'square')},1200)};
+function connect(c){link=c;c.on('open',start);c.on('data',d=>{
+ if(d=='again'){theirs=true;return rematch()}
+ if(d=='hit'&&playing){hp-=10;hud();$('red').style.opacity=1;setTimeout(()=>$('red').style.opacity=0,300);beep(160,.3);navigator.vibrate&&navigator.vibrate(200);if(hp<=0)over(false)}});
+ c.on('close',()=>{alert('Your friend left.');location.reload()})}
+const fail=e=>say('Could not start: '+(e.message||e.type||e));
+$('solo').onclick=async()=>{try{if(link){mine=true;link.send('again');say('Waiting for your friend…');return rematch()}await ready();start()}catch(e){fail(e)}};
+$('host').onclick=async()=>{if(link)return;try{await ready();const code=1000+Math.floor(Math.random()*9000),p=new Peer('artag-'+code);
+ p.on('open',()=>say('Code: '+code+'. Waiting for your friend…'));p.on('error',fail);p.on('connection',c=>{if(!link)connect(c)})}catch(e){fail(e)}};
+$('join').onclick=async()=>{if(link)return;try{await ready();say('Joining…');const p=new Peer();p.on('error',fail);p.on('open',()=>connect(p.connect('artag-'+$('code').value.trim(),{reliable:true})))}catch(e){fail(e)}};
+</script></body></html>
