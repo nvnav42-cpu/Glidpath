@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Long Way Round</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#msg{position:fixed;top:env(safe-area-inset-top);left:0;right:0;text-align:center;padding:10px;color:#fff;font-weight:700;text-shadow:0 1px 4px #000}
+button{position:fixed;width:72px;height:72px;border-radius:50%;border:2px solid #fff;background:#1d2b3a88;color:#fff;font-size:26px;touch-action:none}
+</style></head><body>
+<div id="msg">Drive to the red flag</div>
+<button id="L" style="left:14px;bottom:30px">◀</button><button id="R" style="left:100px;bottom:30px">▶</button>
+<button id="G" style="right:14px;bottom:100px">▲</button><button id="B" style="right:100px;bottom:30px">▼</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,scene=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.1,400),ren=new T.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(ren.domElement);
+const size=()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};onresize=size;size();
+scene.background=new T.Color(0x9fd3e6);scene.fog=new T.Fog(0x9fd3e6,45,130);
+const hemi=new T.HemisphereLight(0xffffff,0x556644,.75),sun=new T.DirectionalLight(0xfff0d0,.6);sun.position.set(30,50,20);scene.add(hemi,sun);
+const onBridge=(x,z)=>Math.abs(x)<3.5&&Math.abs(z+45)<13;
+function ground(x,z){
+  let h=1+1.4*Math.sin(x*.11)*Math.cos(z*.09)+.8*Math.sin(x*.05+z*.13);
+  h-=4.5*Math.exp(-(((z+45)/6)**2));          // river
+  if(z<-205)h-=1.2;                           // flooded coast
+  if(Math.hypot(x,z+260)<14)h=2;              // lighthouse island
+  if(Math.abs(x)<5&&z<-200&&z>-250)h=Math.max(h,.4);
+  return h;
+}
+const floor=(x,z)=>onBridge(x,z)?1.6:ground(x,z);
+const geo=new T.PlaneGeometry(160,340,110,230);geo.rotateX(-Math.PI/2);geo.translate(0,0,-120);
+const p=geo.attributes.position,col=[];
+for(let i=0;i<p.count;i++){
+  const x=p.getX(i),z=p.getZ(i),h=ground(x,z);p.setY(i,h);
+  const c=new T.Color(h<.2?0x7a5c43:z>-95?0x6dbb4f:z>-200?0xe58a5c:0x8b8fa8);
+  c.offsetHSL(0,0,(Math.random()-.5)*.05);col.push(c.r,c.g,c.b);
+}
+geo.setAttribute('color',new T.Float32BufferAttribute(col,3));geo.computeVertexNormals();
+scene.add(new T.Mesh(geo,new T.MeshLambertMaterial({vertexColors:true})));
+const mat=c=>new T.MeshLambertMaterial({color:c});
+function add(g,c,x,y,z,parent=scene){const m=new T.Mesh(g,mat(c));m.position.set(x,y,z);parent.add(m);return m}
+const box=(w,h,d,c,x,y,z,par)=>add(new T.BoxGeometry(w,h,d),c,x,y,z,par);
+const water=box(160,.1,340,0x3aa6c9,0,-.1,-120);water.material.transparent=true;water.material.opacity=.7;
+for(let z=-57.5;z<=-32.5;z+=1.4)box(7,.3,1.1,0xb98552,0,1.45,z);
+const trees=[];
+for(let i=0;i<320;i++){
+  const x=(Math.random()-.5)*130,z=30-Math.random()*230;
+  if(Math.abs(x)<7||ground(x,z)<.5)continue;
+  const y=ground(x,z),dry=z<-95;
+  add(new T.CylinderGeometry(.2,.3,2,5),0x6b4a32,x,y+1,z);
+  add(new T.ConeGeometry(dry?1.4:1.2,dry?.9:3,7),dry?0x3f8f5a:0x2f7a48,x,y+(dry?2.3:3),z);
+  trees.push([x,z]);
+}
+add(new T.CylinderGeometry(1.6,2.4,12,10),0xf2eee3,0,8,-264);
+add(new T.SphereGeometry(1.8,10,8),0xffd45c,0,15,-264).material.emissive.set(0xaa8800);
+function truck(c){
+  const g=new T.Group();g.rotation.order='YXZ';
+  box(2,.7,3.6,c,0,1,0,g);box(1.9,.9,1.7,c,0,1.8,.1,g);box(1.95,.45,1.4,0x25364a,0,1.9,.1,g);
+  box(1.6,.4,1.2,0xf2c14e,0,2.45,.2,g);
+  for(const x of[-1.1,1.1])for(const z of[-1.2,1.2])add(new T.CylinderGeometry(.62,.62,.5,10),0x222222,x,.62,z,g).rotation.z=Math.PI/2;
+  scene.add(g);return g;
+}
+const me=truck(0x2767d8),pal=truck(0xd9432f);pal.position.set(3,0,14);me.position.set(0,0,10);
+const goals=[[0,-70,'Cross the river bridge'],[22,-150,'Cross the desert'],[0,-253,'Reach the lighthouse']];
+const flag=new T.Group();box(.25,7,.25,0xffffff,0,3.5,0,flag);box(2.4,1.3,.1,0xe5243b,1.3,6.3,0,flag);scene.add(flag);
+let n=0,a=0,v=0,start=Date.now(),msg=document.getElementById('msg');
+const place=()=>{const[x,z,t]=goals[n];flag.position.set(x,floor(x,z),z);msg.textContent=t+' ('+(n+1)+'/3)'};place();
+const key={};
+for(const id of'LRGB'){const e=document.getElementById(id);
+  e.onpointerdown=ev=>{e.setPointerCapture(ev.pointerId);key[id]=1};
+  e.onpointerup=e.onpointercancel=e.onlostpointercapture=()=>key[id]=0;
+  e.oncontextmenu=ev=>ev.preventDefault();}
+const map={ArrowLeft:'L',ArrowRight:'R',ArrowUp:'G',ArrowDown:'B'};
+onkeydown=e=>key[map[e.key]]=1;onkeyup=e=>key[map[e.key]]=0;
+function settle(t,h){
+  const x=t.position.x,z=t.position.z,fx=-Math.sin(h),fz=-Math.cos(h),f=(dx,dz)=>Math.max(floor(x+dx,z+dz),-.8);
+  t.position.y=f(0,0);
+  t.rotation.set(Math.atan((f(fx*1.5,fz*1.5)-f(-fx*1.5,-fz*1.5))/3),h,Math.atan((f(-fz,fx)-f(fz,-fx))/2));
+}
+const trail=[];let last=performance.now(),ch=0;
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  const wet=floor(me.position.x,me.position.z)<0,max=wet?6:16;
+  v+=((key.G?max:key.B?-6:0)-v)*dt*(wet?3:1.8);
+  a+=((key.L?1:0)-(key.R?1:0))*dt*1.8*Math.max(-1,Math.min(1,v/6));
+  let x=me.position.x-Math.sin(a)*v*dt,z=me.position.z-Math.cos(a)*v*dt;
+  for(const[tx,tz]of trees){const d=Math.hypot(x-tx,z-tz);if(d<1.7&&d>0){x=tx+(x-tx)/d*1.7;z=tz+(z-tz)/d*1.7;v*=.9}}
+  me.position.x=Math.max(-70,Math.min(70,x));me.position.z=Math.max(-285,Math.min(40,z));settle(me,a);
+  const q=trail[trail.length-1];
+  if(!q||Math.hypot(me.position.x-q.x,me.position.z-q.z)>1)trail.push({x:me.position.x,z:me.position.z});
+  if(trail.length>7){const g=trail[0],dx=g.x-pal.position.x,dz=g.z-pal.position.z,d=Math.hypot(dx,dz),s=14*dt;
+    if(d<=s)trail.shift();else{pal.position.x+=dx/d*s;pal.position.z+=dz/d*s;settle(pal,Math.atan2(-dx,-dz))}}
+  else settle(pal,pal.rotation.y);
+  if(n<3&&Math.hypot(me.position.x-flag.position.x,me.position.z-flag.position.z)<5){
+    if(++n<3)place();else{flag.visible=false;msg.textContent='You made it in '+Math.round((Date.now()-start)/1000)+' s. Reload to drive again.'}}
+  const night=Math.max(0,Math.min(1,(-me.position.z-180)/50));
+  scene.background.setHex(0x9fd3e6).lerp(new T.Color(0x1c2450),night);scene.fog.color.copy(scene.background);hemi.intensity=.75-.3*night;
+  ch+=Math.atan2(Math.sin(a-ch),Math.cos(a-ch))*dt*3;
+  cam.position.set(me.position.x+Math.sin(ch)*13,me.position.y+10,me.position.z+Math.cos(ch)*13);
+  cam.lookAt(me.position.x,me.position.y+1,me.position.z);
+  ren.render(scene,cam);requestAnimationFrame(loop);
+}
+settle(pal,0);requestAnimationFrame(loop);
+</script></body></html>
