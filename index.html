@@ -1,0 +1,142 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Glidepath: land the jet</title>
+<meta name="claude:search" content="A 3D plane landing game played in the browser from the cockpit. Fly final approach using runway guidance lights, flare, touch down and brake for a score. A simple flight simulator with easy and realistic modes.">
+<style>
+:root{color-scheme:dark;--p:#101c2a;--t:#eef4f8;--a:#ffb000}
+*{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:var(--p);color:var(--t);font:15px system-ui,sans-serif}
+canvas{position:fixed;inset:0}
+.p{position:fixed;background:#101c2ad9;border-radius:8px;padding:8px 12px}
+#hud{top:calc(8px + env(safe-area-inset-top,0px));left:8px;right:8px;display:flex;justify-content:space-around;text-align:center}
+#hud b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+#msg{position:fixed;top:22%;width:100%;text-align:center;font-size:24px;font-weight:700;text-shadow:0 2px 6px #000}
+button{font:600 16px system-ui;color:var(--t);background:#223a52;border:1px solid #6d8aa6;border-radius:8px;padding:12px;min-width:56px;touch-action:none}
+button.go{background:var(--a);color:#111;border:0}
+.pad{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:grid;gap:6px}
+#r{right:10px;justify-items:center;text-shadow:0 1px 3px #000}
+#thr{writing-mode:vertical-lr;direction:rtl;width:48px;height:min(180px,28vh);accent-color:var(--a);touch-action:none}
+#top{position:fixed;right:8px;top:calc(76px + env(safe-area-inset-top,0px));display:flex;gap:6px}
+#stick{left:16px;width:132px;height:132px;border-radius:50%;background:#101c2a99;border:2px solid #ffffff66;place-items:center;touch-action:none}
+#knob{width:56px;height:56px;border-radius:50%;background:var(--a);pointer-events:none}
+#card{left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,400px);max-height:90%;overflow:auto;padding:20px;line-height:1.5}
+#card input{width:100%;padding:10px;font:inherit;user-select:text;-webkit-user-select:text}
+#card button{width:100%;margin-top:8px}
+</style></head><body>
+<div class="p" id="hud"><span>Speed kt<b id="s"></b></span><span>Height ft<b id="a"></b></span><span>V/S fpm<b id="v"></b></span><span>Power %<b id="th"></b></span><span>Wind kt<b id="w"></b></span></div>
+<div id="msg"></div>
+<div id="top"><button id="view">View</button><button id="re">Restart</button></div>
+<div class="pad" id="stick" aria-label="Control stick: drag down to pull up"><i id="knob"></i></div>
+<div class="pad" id="r"><label for="thr">Throttle</label><input id="thr" type="range" min="0" max="100"><button data-k=" ">Brake</button></div>
+<div class="p" id="card"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),R=Math.PI/180,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+// name, horizon, visibility, wind kt, sky top, gust, glide angle
+const skies=[['Calm morning',0x8fc3ee,9000,0,0x2a69b8,0,3],['Crosswind',0xaab9c6,7000,12,0x6b7f96,1,3],['Evening haze',0xd9a982,2600,4,0x56649a,0,3],['Engine out',0x9ccbe8,9000,3,0x2a69b8,0,6.5],['Night storm',0x243042,3200,16,0x070b14,3,3]];
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(65,1,1,20000),gl=new THREE.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
+document.body.prepend(gl.domElement);cam.rotation.order='YXZ';
+function size(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?80:60;cam.updateProjectionMatrix()}onresize=size;size();
+const mats={},mat=c=>mats[c]||(mats[c]=new THREE.MeshStandardMaterial({color:c,roughness:.6,metalness:.15}));
+scene.add(new THREE.HemisphereLight(0xcfe4ff,0x55603a,.75));
+gl.setPixelRatio(Math.min(devicePixelRatio,2));size();gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.15;gl.shadowMap.enabled=true;gl.shadowMap.type=THREE.PCFSoftShadowMap;
+const sun=new THREE.DirectionalLight(0xfff1d6,1.1);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-60,right:60,top:60,bottom:-60,far:900});sun.shadow.bias=-.0005;scene.add(sun,sun.target);
+function noisy(base,amp,rx,ry){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');g.fillStyle=base;g.fillRect(0,0,256,256);for(let i=0;i<9000;i++){g.fillStyle=`rgba(${i%2?'255,255,255':'0,0,0'},${Math.random()*amp})`;const s=i%60?2:14;g.fillRect(Math.random()*256,Math.random()*256,s,s)}const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);t.anisotropy=8;return new THREE.MeshStandardMaterial({map:t,roughness:.95})}
+const sky3=new THREE.ShaderMaterial({side:THREE.BackSide,depthTest:false,depthWrite:false,uniforms:{low:{value:new THREE.Color()},high:{value:new THREE.Color()}},vertexShader:'varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'uniform vec3 low,high;varying vec3 p;void main(){gl_FragColor=vec4(mix(low,high,pow(max(normalize(p).y,0.),.5)),1.);}'});
+const dome=new THREE.Mesh(new THREE.SphereGeometry(15000,24,16),sky3);dome.renderOrder=-1;scene.add(dome);
+const unit=new THREE.BoxGeometry(1,1,1);
+function box(c,w,h,l,x,y,d,m){const o=new THREE.Mesh(unit,m||mat(c));o.scale.set(w,h,l);o.position.set(x,y,-d);scene.add(o);return o}
+box(0,30000,1,30000,0,-1,0,noisy('#55703c',.16,120,120)).receiveShadow=true;
+const pc=document.createElement('canvas');pc.width=pc.height=128;const pg=pc.getContext('2d'),gr=pg.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(1,'rgba(255,255,255,0)');pg.fillStyle=gr;pg.fillRect(0,0,128,128);
+const puff=new THREE.SpriteMaterial({map:new THREE.CanvasTexture(pc),opacity:.55,fog:false,depthWrite:false});
+for(let i=0;i<35;i++){const x=Math.random()*14000-7000,z=-Math.random()*9000-1000,y=700+Math.random()*700;for(let j=0;j<6;j++){const s=new THREE.Sprite(puff);s.scale.set(500,220,1);s.position.set(x+j*130,y+Math.random()*90,z);scene.add(s)}}
+for(let i=0;i<40;i++){const h=200+Math.random()*500,m=new THREE.Mesh(new THREE.ConeGeometry(h*2.4,h,7),mat(0x56687a));m.position.set(i*400-8000,h/2-20,-7500-Math.random()*1500);scene.add(m)}
+for(let i=0;i<90;i++)box([0x6b8c42,0x8a8f4a,0x466b35,0xa08f5c][i%4],200+Math.random()*400,.1,200+Math.random()*500,(i%2?1:-1)*(350+Math.random()*2000),-.4+i*.003,Math.random()*7000-3500);
+box(0,45,.2,2500,0,0,1250,noisy('#3b3e42',.2,1,55)).receiveShadow=true;
+box(0x55585c,60,.1,2560,0,-.3,1250);
+for(let i=0;i<70;i++)box(0x222326,.7,.05,8+Math.random()*25,(i%2?4:-4)+Math.random()*3-1.5,.12,260+Math.random()*250);
+for(let d=80;d<2450;d+=60)box(0xeeeeee,1,.1,30,0,.2,d);
+for(const x of[-21,21])box(0xeeeeee,1,.1,2500,x,.2,1250);
+for(let x=-18;x<=18;x+=4)if(x)box(0xeeeeee,2,.1,35,x,.2,30);
+for(const x of[-9,9])box(0xeeeeee,7,.1,55,x,.2,320);
+const glow=c=>new THREE.MeshBasicMaterial({color:c,fog:false});
+for(let d=0;d<=2500;d+=75)for(const x of[-25,25])box(0,.8,.8,.8,x,.6,d,glow(0xfff0b0));
+for(let d=-600;d<0;d+=40)box(0,d%200?2:14,.6,.8,0,.6,d,glow(0xffffff));
+const papi=[0,1,2,3].map(i=>box(0,3,2,2,-34-i*6,1.5,300,glow(0xff2222)));
+const cone=new THREE.ConeGeometry(5,14,6);
+for(let i=0;i<500;i++){const x=(i%2?1:-1)*(110+Math.random()*700),d=Math.random()*6000-3000;
+ if(i%9){const t=new THREE.Mesh(cone,mat(0x2f5230));t.position.set(x,7,-d);scene.add(t)}else box(0xc9c1b4,18,8+Math.random()*14,18,x*1.3,6,d)}
+box(0xb8c0c8,60,18,120,160,9,900);box(0xd8d8d8,8,45,8,110,22,700);box(0x223a52,15,8,15,110,48,700);
+const plane=new THREE.Group();plane.rotation.order='YXZ';scene.add(plane);
+function part(g,c,x,y,z){const o=new THREE.Mesh(g,mat(c));o.position.set(x,y,z);plane.add(o);return o}
+const B=(w,h,l)=>new THREE.BoxGeometry(w,h,l),C=(a,b,l)=>new THREE.CylinderGeometry(a,b,l,14).rotateX(-Math.PI/2);
+part(C(1.7,1.7,22),0xf2f4f6,0,0,0);part(C(.3,1.7,4),0xf2f4f6,0,0,-13);part(C(1.7,.5,7),0xf2f4f6,0,0,14.5);part(B(2,.6,1.4),0x1b2a38,0,1.2,-11.4);
+function wing(pts){const sh=new THREE.Shape(pts.map(p=>new THREE.Vector2(p[0],p[1])));return new THREE.ExtrudeGeometry(sh,{depth:.25,bevelEnabled:false}).rotateX(Math.PI/2)}
+for(const s of[-1,1]){part(wing([[s,-3],[s*17,4],[s*17,5.6],[s*6,3],[s,3]]),0xc5ccd3,0,-.4,0);part(wing([[s,-1.5],[s*6.5,1.8],[s*6.5,2.8],[s,1.8]]),0xc5ccd3,0,.4,14.5);part(B(.2,1.8,1.3),0xd9482b,s*17,.3,5);part(B(.06,.35,17),0x16222e,s*1.69,.4,-.5);part(B(.07,.18,20),0x2b5c8a,s*1.68,-.35,0);part(C(.8,.8,.3),0x15191d,s*6,-1.7,-2.6);part(C(1,.85,4),0x2b5c8a,s*6,-1.7,-.5);part(B(.3,2,.3),0x333333,s*2.5,-2,2);part(B(.7,1,1),0x111111,s*2.5,-2.7,2)}
+part(B(.35,6,3.5),0xd9482b,0,3.8,15.5).rotation.x=.45;part(B(.3,2,.3),0x333333,0,-2,-9);part(B(.5,.9,.9),0x111111,0,-2.75,-9);
+let chase=true;plane.children.forEach(o=>o.castShadow=true);
+let P,keys={},run=false,easy=true,sky=0,last=0,call;
+const say=t=>{try{speechSynthesis.speak(new SpeechSynthesisUtterance(t))}catch(e){}};
+function start(){const[,c,far,wind,top,,gs]=skies[sky];scene.fog=new THREE.Fog(c,500,far*1.3);sky3.uniforms.low.value.set(c);sky3.uniforms.high.value.set(top);sun.color.set(sky==2?0xffb36b:0xfff1d6);sun.intensity=sky==4?.35:1.1;
+ P={x:0,d:-2200,h:2520*Math.tan(gs*R),v:72,th:(5-gs)*R,g:-gs*R,psi:0,phi:0,pow:gs>3?0:.3,ground:false,t:0};keys={};call=[500,400,300,200,100,50,40,30,20,10];$('card').style.display='none';$('w').textContent=wind;run=true}
+let name='',pid='';
+try{pid=localStorage.pid||'';name=localStorage.pname||''}catch(e){}
+if(!pid){pid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');try{localStorage.pid=pid}catch(e){}}
+function card(html){run=false;$('msg').textContent='';$('card').style.display='';$('card').innerHTML=html}
+function menu(){card(`<h2>Glidepath</h2><p>Keep 2 white and 2 red lights. Pull up gently at 30 ft, touch softly, then brake. Easy scores count 80%.</p><input id="nm" maxlength="16" placeholder="Your name (shown on leaderboard)" aria-label="Your name"><button id="m">Mode: ${easy?'Easy':'Realistic'}</button>`+skies.map((c,i)=>`<button class="${i==sky?'go':''}" data-c="${i}">${i+1}. ${c[0]}</button>`).join('')+`<button id="go">Start approach</button><button id="lb">Top 100</button>`);
+ $('nm').value=name;$('nm').oninput=e=>name=e.target.value;$('nm').onkeydown=$('nm').onkeyup=e=>e.stopPropagation();
+ $('m').onclick=()=>{easy=!easy;menu()};document.querySelectorAll('[data-c]').forEach(e=>e.onclick=()=>{sky=+e.dataset.c;menu()});$('go').onclick=start;$('lb').onclick=board}
+function end(title,text){card(`<h2>${title}</h2><p>${text}</p><p id="sv"></p><button class="go" id="go">Fly again</button><button id="lb">Top 100</button><button id="mn">Challenges</button>`);$('go').onclick=start;$('lb').onclick=board;$('mn').onclick=menu}
+async function submit(score){const note=t=>{const e=$('sv');if(e)e.textContent=t};
+ try{localStorage.pname=name}catch(e){}
+ try{const r=await fetch('/api/scores',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pid,name,challenge:sky,score})});if(!r.ok)throw 0;const j=await r.json();note('Your best here: '+j.best)}catch(e){note('Score could not be saved. Check your connection.')}}
+async function board(){card(`<h2>Top 100: ${skies[sky][0]}</h2><ol id="list" style="padding-left:32px"></ol><p id="st">Loading…</p><button id="mn">Back</button>`);$('mn').onclick=menu;
+ const list=$('list'),st=$('st');
+ try{const r=await fetch('/api/scores?challenge='+sky);if(!r.ok)throw 0;const rows=await r.json();
+  for(const v of rows){const li=document.createElement('li');li.textContent=`${v.name}: ${v.score}`;list.append(li)}
+  st.textContent=rows.length?'':'No records yet. Be the first.'}catch(e){st.textContent='Could not load the records. Try again.'}}
+function step(dt){const k=n=>keys[n]?1:0,pitch=k('ArrowDown')-k('ArrowUp'),turn=k('ArrowRight')-k('ArrowLeft');P.t+=dt;
+ const C=skies[sky],dead=C[6]>3;let wind=C[3]*.514+Math.sin(P.t*1.3)*Math.sin(P.t*.4)*(C[5]+(easy?0:2));
+ if(k('w')||k('s'))P.pow=clamp(P.pow+(k('w')-k('s'))*.4*dt,0,1);
+ else if(easy&&!P.ground&&!P.man)P.pow=P.h>10?clamp(.3+(72-P.v)*.08,0,.8):Math.max(0,P.pow-.3*dt);
+ if(dead)P.pow=0;
+ if(P.ground){if(k('w')+k('s')==0)P.pow=Math.max(0,P.pow-dt);
+  P.v=Math.max(0,P.v+(P.pow*2.8-.5-(P.v/72)**2*.8-k(' ')*3)*dt);
+  P.psi=clamp(P.psi+turn*.08*dt,-.3,.3);if(easy&&!turn)P.psi+=(clamp(-P.x*.004,-.05,.05)-P.psi)*dt;
+  P.th=Math.max(0,P.th-2*R*dt);P.phi=0;P.x+=P.v*Math.sin(P.psi)*dt;P.d+=P.v*Math.cos(P.psi)*dt}
+ else{const alpha=Math.min(16,5*(72/P.v)**2)*R;
+  if(pitch)P.th=clamp(P.th+pitch*(easy?2.5:4)*R*dt,-8*R,12*R);else if(easy&&P.h>12)P.th+=(alpha-C[6]*R-P.th)*dt;
+  P.phi+=(turn*20*R-P.phi)*Math.min(1,2*dt);P.psi+=9.81*Math.tan(P.phi)/P.v*dt;
+  let drift=wind;if(easy&&!turn){P.psi+=(clamp(-P.x*.002,-.06,.06)-P.psi)*dt*.6;drift*=.35}
+  const stall=alpha>13*R;
+  P.g+=((stall?-10*R:P.th-alpha)-P.g)*Math.min(1,1.4*dt);
+  P.v=Math.max(35,P.v+(P.pow*2.8-1.35*(P.v/72)**2-9.81*Math.sin(P.g))*dt);
+  P.x+=(P.v*Math.sin(P.psi)+drift)*dt;P.d+=P.v*Math.cos(P.psi)*dt;
+  const vs=P.v*Math.sin(P.g);P.h+=vs*dt;
+  const ft=P.h*3.281;while(call.length&&ft<=call[0]){const c=call.shift();if(ft>c-15)say(c)}
+  $('msg').textContent=P.v<56?'STALL: add power':P.h<9&&P.h>0?'Flare':!easy&&vs<-6?'Sink rate':'';
+  if(P.h<=0){P.h=0;const f=Math.round(-vs*197),off=Math.abs(P.x);
+   if(P.d<-20||P.d>2000||off>21)return end('Missed the runway','Aim for the two wide white blocks and stay on the centreline.');
+   if(f>800||Math.abs(P.phi)>9*R||P.th<-1*R)return end('Hard crash',`You hit at ${f} fpm. Pull up gently near 30 ft, with wings level.`);
+   P.ground=true;P.fpm=f;P.off=off;P.at=P.d;$('msg').textContent=f<200?'Butter! Now brake':'Touchdown. Brake';}}
+ if(P.ground){if(Math.abs(P.x)>24||P.d>2500)return end('Runway excursion','Brake earlier and steer along the centreline.');
+  if(P.v<8){const a=Math.round(clamp(500-(P.fpm-120),0,500)),b=Math.round(clamp(300-P.off*25,0,300)),c=Math.round(clamp(200-Math.abs(P.at-320)*.4,0,200));
+   const n=Math.round((a+b+c)*(easy?.8:1));end(`Score ${n} / 1000`,`Softness ${a}/500 (${P.fpm} fpm)<br>Centreline ${b}/300 (${P.off.toFixed(1)} m off)<br>Touchdown point ${c}/200`);submit(n)}}}
+function loop(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;if(run)step(dt);
+ plane.position.set(P.x,P.h+3.2,-P.d);plane.rotation.set(P.th,-P.psi,-P.phi);plane.visible=chase;
+ if(chase){cam.position.set(P.x-48*Math.sin(P.psi),P.h+17,-P.d+48*Math.cos(P.psi));cam.rotation.set(-.15,-P.psi,0)}else{cam.position.set(P.x,P.h+6,-P.d);cam.rotation.set(P.th-2*R,-P.psi,-P.phi)}
+ const ang=Math.atan2(P.h,Math.max(1,320-P.d))/R;papi.forEach((o,i)=>o.material.color.set(ang>skies[sky][6]+[-.5,-.2,.2,.5][i]?0xffffff:0xff2222));
+ $('s').textContent=Math.round(P.v*1.944);$('a').textContent=Math.round(P.h*3.281);$('v').textContent=P.ground?0:Math.round(P.v*Math.sin(P.g)*197);$('th').textContent=Math.round(P.pow*100);$('thr').value=P.pow*100;
+ dome.position.copy(cam.position);sun.target.position.copy(plane.position);sun.position.copy(plane.position).add({x:120,y:200,z:80});gl.render(scene,cam);requestAnimationFrame(loop)}
+const norm=k=>k.length>1?k:k.toLowerCase();
+onkeydown=e=>{if(e.key.startsWith('Arrow')||e.key==' ')e.preventDefault();keys[norm(e.key)]=1};onkeyup=e=>keys[norm(e.key)]=0;
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=()=>keys[b.dataset.k]=1;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[b.dataset.k]=0});
+$('view').onclick=e=>{chase=!chase;e.target.blur()};addEventListener('keydown',e=>{if(e.key.toLowerCase()=='v'&&!e.repeat)chase=!chase});
+$('re').onclick=e=>{start();e.target.blur()};
+$('thr').oninput=e=>{P.pow=e.target.value/100;P.man=true};$('thr').onchange=e=>e.target.blur();
+const stick=$('stick');
+function move(x,y){$('knob').style.transform=`translate(${x*38}px,${y*38}px)`;keys.ArrowLeft=x<-.35;keys.ArrowRight=x>.35;keys.ArrowUp=y<-.35;keys.ArrowDown=y>.35}
+function drag(e){const b=stick.getBoundingClientRect();move(clamp((e.clientX-b.left)/b.width*2-1,-1,1),clamp((e.clientY-b.top)/b.height*2-1,-1,1))}
+stick.onpointerdown=e=>{stick.setPointerCapture(e.pointerId);drag(e)};stick.onpointermove=e=>{if(stick.hasPointerCapture(e.pointerId))drag(e)};stick.onpointerup=stick.onpointercancel=()=>move(0,0);
+start();menu();requestAnimationFrame(loop);
+</script></body></html>
